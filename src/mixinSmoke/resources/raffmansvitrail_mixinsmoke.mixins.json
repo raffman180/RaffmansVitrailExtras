@@ -1,0 +1,23 @@
+{
+  "required": false,
+  "minVersion": "0.8.5",
+  "package": "com.raffman.vitrailextras.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "plugin": "com.raffman.vitrailextras.mixin.ExtrasMixinPlugin",
+  "mixins": [
+    "sodium.DefaultChunkRendererMixin",
+    "sodium.ShaderChunkRendererMixin",
+    "vitrail.ChainPlanMixin",
+    "vitrail.DhLodsHandlerMixin",
+    "vitrail.DhLodsMixin",
+    "vitrail.DistantDrawMixin",
+    "vitrail.DistantMeshMixin",
+    "vitrail.DistantProgramMixin",
+    "vitrail.DistantVertexMixin",
+    "vitrail.PackChainMixin",
+    "vitrail.TerrainDrawMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

@@ -1,0 +1,17 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="LGPL-3.0-only"
+
+[[mods]]
+modId="raffmansvitrail_mixinsmoke"
+version="1.0.0"
+displayName="Raffman's Vitrail Extras - mixin smoke test"
+description="""Development only (gradlew runMixinSmoke), never in the mod jar: applies the add-on's mixins with the real Mixin on a headless server."""
+
+# The add-on's own mixins, listed again as common ones: its real config lists them for the client alone.
+[[mixins]]
+config="raffmansvitrail_mixinsmoke.mixins.json"
+
+# Vitrail's own mixin into Sodium's chunk renderer, as required as Vitrail lists it.
+[[mixins]]
+config="raffmansvitrail_mixinsmoke_vitrail.mixins.json"

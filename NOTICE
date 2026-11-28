@@ -1,0 +1,16 @@
+Raffman's Vitrail Extras
+Copyright (C) 2026 Raffman
+
+This program is free software: you can redistribute it and/or modify it under the terms of the
+GNU Lesser General Public License, version 3 only, as published by the Free Software Foundation.
+It is distributed WITHOUT ANY WARRANTY; see LICENSE (the LGPL-3.0 text) and GPL-3.0.txt (the
+licence it supplements).
+
+Parts of this add-on are adapted from Vitrail Shaders
+(https://github.com/avpbynf/Vitrail-Shaders), Copyright (C) avpbynf, licensed LGPL-3.0-only:
+the way Distant Horizons' generic objects are read and handed to a pack's dh_generic program
+(com.raffman.vitrailextras.dh), and the correction of the region offset under Sodium 0.9.3 and
+later (com.raffman.vitrailextras.sodium). Changes: moved out of Vitrail into classes of this
+add-on and attached to an unmodified Vitrail through Mixin hooks and reflection, 2026-11-28.
+
+Nothing of Vitrail Shaders, Sodium or Distant Horizons is contained in this jar.

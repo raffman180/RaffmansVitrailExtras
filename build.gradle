@@ -1,0 +1,226 @@
+plugins {
+    id 'java-library'
+    id 'idea'
+    id 'net.neoforged.moddev' version '2.0.148'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = "${mod_id}-neoforge-${minecraft_version}"
+}
+
+// Minecraft 26.3 runs on Java 25 (Gradle fetches it on demand, see settings.gradle).
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+
+repositories {
+    // Only the three mods this add-on hooks come from here, and nothing else may.
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'Modrinth'
+                url = 'https://api.modrinth.com/maven'
+            }
+        }
+        filter {
+            includeGroup 'maven.modrinth'
+        }
+    }
+}
+
+configurations {
+    // Sodium's NeoForge file is a wrapper around the real mod jar (META-INF/jarjar), so it is
+    // resolved here and unwrapped below rather than put on the compile classpath as it comes.
+    sodiumWrapper { transitive = false }
+}
+
+// One configuration a version: two builds of one mod asked for together resolve to one of them.
+def single = { String notation ->
+    def configuration = configurations.detachedConfiguration(dependencies.create(notation))
+    configuration.transitive = false
+    configuration
+}
+// Other builds of the hooked mods the audit reads besides the ones compiled against.
+def auditMods = files(single("maven.modrinth:vitrail-shaders:${vitrail_modrinth}"),
+        single("maven.modrinth:distanthorizons:${dh_modrinth}"),
+        single("maven.modrinth:distanthorizons:${dh_oldest_modrinth}"))
+def auditSodiumWrappers = files(sodium_audit_modrinth.split(',').collect { single("maven.modrinth:sodium:${it}") })
+
+def unwrap = { String taskName, FileCollection wrappers ->
+    tasks.register(taskName, Sync) {
+        from({ wrappers.collect { zipTree(it).matching { include 'META-INF/jarjar/*.jar' } } })
+        eachFile { path = name }
+        includeEmptyDirs = false
+        into layout.buildDirectory.dir("unwrapped/${taskName}")
+    }
+}
+def unwrapSodium = unwrap('unwrapSodium', configurations.sodiumWrapper)
+def unwrapAuditSodium = unwrap('unwrapAuditSodium', auditSodiumWrappers)
+
+def sodiumJars = files(unwrapSodium.map { fileTree(it.destinationDir).matching { include '*.jar' } }) { builtBy unwrapSodium }
+def auditSodiumJars = files(unwrapAuditSodium.map { fileTree(it.destinationDir).matching { include '*.jar' } }) { builtBy unwrapAuditSodium }
+
+dependencies {
+    // Compiled against, never bundled: all three are the player's own installs.
+    compileOnly "maven.modrinth:vitrail-shaders:${vitrail_modrinth}"
+    compileOnly "maven.modrinth:distanthorizons:${dh_modrinth}"
+    sodiumWrapper "maven.modrinth:sodium:${sodium_modrinth}"
+    compileOnly sodiumJars
+}
+
+// The static check of every hook against the real jars; runs with `check`, so with `build`.
+sourceSets {
+    audit {
+        compileClasspath += sourceSets.main.output + files(provider { sourceSets.main.compileClasspath.files })
+        runtimeClasspath += output + compileClasspath
+    }
+}
+
+// The real Mixin applied to the real target classes on a machine with no graphics card, see
+// src/mixinSmoke and smoke-mixins.ps1. A test mod of its own; nothing of it reaches the jar.
+sourceSets {
+    mixinSmoke {
+        compileClasspath += sourceSets.main.output + files(provider { sourceSets.main.compileClasspath.files })
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+// Vitrail, Sodium and Distant Horizons as plain libraries of the game layer: their classes are
+// there for Mixin to work on, and none of the three is started as a mod on what is a server.
+def smokeLibrary = { String taskName, FileCollection jars, String module ->
+    tasks.register(taskName, Jar) {
+        dependsOn jars
+        from({ jars.collect { zipTree(it) } }) {
+            exclude 'META-INF/neoforge.mods.toml', 'META-INF/MANIFEST.MF', 'META-INF/jarjar/**',
+                    'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'fabric.mod.json'
+        }
+        duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+        manifest { attributes(['FMLModType': 'GAMELIBRARY', 'Automatic-Module-Name': module]) }
+        archiveFileName = "${module}-library.jar"
+        destinationDirectory = file('run-mixinsmoke/mods')
+    }
+}
+def smokeLibraries = [
+        // -PsmokeVitrail=<jar> puts another Vitrail build in its place, e.g. one that already does this add-on's work
+        smokeLibrary('smokeVitrail', project.hasProperty('smokeVitrail')
+                ? files(project.property('smokeVitrail'))
+                : files(single("maven.modrinth:vitrail-shaders:${vitrail_modrinth}")), 'vitrail'),
+        smokeLibrary('smokeDistantHorizons', files(single("maven.modrinth:distanthorizons:${dh_modrinth}")), 'distanthorizons'),
+        smokeLibrary('smokeSodium', sodiumJars, 'sodium'),
+]
+
+neoForge {
+    version = project.neo_version
+
+    addModdingDependenciesTo(sourceSets.mixinSmoke)
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+        raffmansvitrail_mixinsmoke {
+            sourceSet(sourceSets.mixinSmoke)
+        }
+    }
+
+    runs {
+        client {
+            client()
+            loadedMods = [mods."${mod_id}"]
+        }
+        // Only there to show that a dedicated server starts with this client-only jar beside it
+        // (smoke-server.ps1): nothing of the add-on may be constructed or transformed there.
+        server {
+            server()
+            programArgument '--nogui'
+            loadedMods = [mods."${mod_id}"]
+        }
+        mixinSmoke {
+            server()
+            gameDirectory = project.file('run-mixinsmoke')
+            sourceSet = sourceSets.mixinSmoke
+            loadedMods = [mods."${mod_id}", mods.raffmansvitrail_mixinsmoke]
+            programArgument '--nogui'
+            jvmArguments.addAll '-Dmixin.debug.export=true'
+            if (project.hasProperty('smokeSodiumCompat')) {
+                systemProperty 'raffmansvitrail.smoke.sodiumCompat', project.property('smokeSodiumCompat').toString()
+            }
+        }
+        configureEach {
+            logLevel = org.slf4j.event.Level.INFO
+        }
+    }
+}
+
+// The test server takes its console from the caller (smoke-server.ps1 sends "stop" once it says "Done").
+tasks.matching { it.name == 'runServer' }.configureEach { standardInput = System.in }
+tasks.matching { it.name == 'runMixinSmoke' }.configureEach { dependsOn smokeLibraries }
+
+// Fills the ${} placeholders of src/main/templates (neoforge.mods.toml) for the jar.
+var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
+    var replaceProperties = [
+            minecraft_version      : minecraft_version,
+            minecraft_version_range: minecraft_version_range,
+            neo_version            : neo_version,
+            neo_version_range      : neo_version_range,
+            mod_id                 : mod_id,
+            mod_name               : mod_name,
+            mod_license            : mod_license,
+            mod_version            : mod_version,
+            mod_authors            : mod_authors,
+            mod_description        : mod_description,
+            vitrail_version_range  : vitrail_version_range,
+            dh_version_range       : dh_version_range,
+            sodium_version_range   : sodium_version_range,
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from "src/main/templates"
+    into "build/generated/sources/modMetadata"
+}
+sourceSets.main.resources.srcDir generateModMetadata
+neoForge.ideSyncTask generateModMetadata
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.compilerArgs << '-Xmaxerrs' << '2000'
+}
+
+jar {
+    // The licence travels with the jar, and nothing of another mod does.
+    from(rootDir) {
+        include 'LICENSE', 'GPL-3.0.txt', 'NOTICE'
+    }
+}
+
+var hookAudit = tasks.register('hookAudit', JavaExec) {
+    description = 'Checks every mixin target and every reflective road against the official jars.'
+    group = 'verification'
+    dependsOn tasks.named('auditClasses'), tasks.named('classes')
+    classpath = sourceSets.audit.runtimeClasspath
+    mainClass = 'com.raffman.vitrailextras.audit.HookAudit'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    inputs.files(auditMods, sodiumJars, auditSodiumJars)
+    outputs.file(layout.buildDirectory.file('hook-audit.txt'))
+    argumentProviders.add({
+        ['--classes', sourceSets.main.java.classesDirectory.get().asFile.absolutePath,
+         '--config', file("src/main/resources/${mod_id}.mixins.json").absolutePath,
+         '--report', layout.buildDirectory.file('hook-audit.txt').get().asFile.absolutePath] +
+                auditMods.files.collectMany { ['--mod', it.absolutePath] } +
+                sodiumJars.files.collectMany { ['--sodium', it.absolutePath] } +
+                auditSodiumJars.files.collectMany { ['--sodium', it.absolutePath] }
+    } as CommandLineArgumentProvider)
+}
+tasks.named('check') { dependsOn hookAudit }
+
+// Reads what runMixinSmoke exported: every hook woven in, and each class taken by the JVM's verifier.
+tasks.register('verifyExported', JavaExec) {
+    description = 'Checks the classes the real Mixin exported in runMixinSmoke.'
+    group = 'verification'
+    dependsOn tasks.named('auditClasses')
+    classpath = sourceSets.audit.runtimeClasspath
+    mainClass = 'com.raffman.vitrailextras.audit.ExportedVerifier'
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    args file('run-mixinsmoke/.mixin.out/class').absolutePath, file('run-mixinsmoke/verify-exported.txt').absolutePath
+}
